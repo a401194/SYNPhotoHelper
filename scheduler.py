@@ -51,6 +51,11 @@ def process_files():
             logger.info(f"Found {len(files)} files to process")
             
             for file in files:
+                # Check if stop was requested
+                if stop_event.is_set():
+                    logger.info("Stop requested, interrupting processing")
+                    return False
+                    
                 filename = file['filename']
                 id_unit = file['id_unit']
                 
@@ -74,6 +79,11 @@ def process_files():
                     update_ocr_failure(cur, id_unit, str(e))
                     conn.commit()
                 
+                # Check stop event again after processing each file
+                if stop_event.is_set():
+                    logger.info("Stop requested after processing file")
+                    return False
+                    
                 time.sleep(1)  # Delay between files
             
             return True
@@ -91,24 +101,35 @@ def run_scheduler():
     while not stop_event.is_set():
         try:
             has_processed = process_files()
+            if stop_event.is_set():
+                logger.info("Stop event detected, exiting scheduler")
+                break
+                
             if has_processed:
                 logger.info("Batch completed, waiting 1 second before next batch")
-                time.sleep(1)
+                if stop_event.wait(1):  # Wait with timeout
+                    logger.info("Stop requested during batch wait")
+                    break
             else:
                 logger.info("No files to process, waiting 60 seconds")
-                stop_event.wait(60)
+                if stop_event.wait(60):  # Wait with timeout
+                    logger.info("Stop requested during idle wait")
+                    break
                 
         except KeyboardInterrupt:
             logger.info("Scheduler stopped by user")
             break
         except Exception as e:
             logger.error(f"Error in scheduler: {str(e)}")
-            stop_event.wait(60)
+            if stop_event.wait(60):  # Wait with timeout
+                logger.info("Stop requested during error wait")
+                break
     
     logger.info("Scheduler stopped")
 
 def stop_scheduler():
     """Stop the scheduler"""
+    logger.info("Requesting scheduler to stop")
     stop_event.set()
 
 if __name__ == "__main__":

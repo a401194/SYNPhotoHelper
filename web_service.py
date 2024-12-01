@@ -12,6 +12,7 @@ from db_operations import (
 )
 from scheduler import stop_event, run_scheduler
 from jinja2 import DictLoader
+import logging
 
 # Initialize Flask app with template loader
 templates = {
@@ -802,12 +803,20 @@ def toggle_scheduler():
         action = request.json.get('action')
         
         if action == 'stop' and get_scheduler_status():
-            stop_event.set()
-            scheduler_thread.join(timeout=5)
+            logger.info("Stopping scheduler")
+            stop_event.set()  # Request stop
+            if scheduler_thread and scheduler_thread.is_alive():
+                scheduler_thread.join(timeout=10)  # Wait up to 10 seconds
+                if scheduler_thread.is_alive():
+                    logger.warning("Scheduler thread did not stop within timeout")
+                else:
+                    logger.info("Scheduler thread stopped successfully")
             set_scheduler_status(False)
             return "Scheduler stopped successfully", 200
             
         elif action == 'start' and not get_scheduler_status():
+            logger.info("Starting scheduler")
+            stop_event.clear()  # Clear any previous stop request
             set_scheduler_status(True)
             restart_scheduler()
             return "Scheduler started successfully", 200
@@ -816,6 +825,7 @@ def toggle_scheduler():
             return "Invalid action or scheduler already in desired state", 400
             
     except Exception as e:
+        logger.error(f"Error controlling scheduler: {str(e)}")
         return f"Error controlling scheduler: {str(e)}", 500
 
 @app.route('/reset_database', methods=['POST'])
