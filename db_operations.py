@@ -4,6 +4,15 @@ import logging
 from datetime import datetime
 import time
 
+# Set up logging
+logging.basicConfig(
+    level=logging.DEBUG,
+    format='%(asctime)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.FileHandler('db_operations.log'),
+        logging.StreamHandler()
+    ]
+)
 logger = logging.getLogger(__name__)
 
 def log_query_time(func):
@@ -254,10 +263,11 @@ def get_ocr_endpoint():
 
 @log_query_time
 def sync_ocr_progress(cur):
-    """Sync new files to ocr_progress table with optimized query"""
+    """Sync new files to ocr_progress table"""
     try:
         # First, get the count of potential new files
         start_time = time.time()
+        logger.debug("Executing count query...")
         cur.execute("""
             SELECT COUNT(DISTINCT unit.id)
             FROM unit 
@@ -265,7 +275,14 @@ def sync_ocr_progress(cur):
             WHERE unit.type = 0 
             AND op.id_unit IS NULL
         """)
-        potential_count = cur.fetchone()[0]
+        result = cur.fetchone()
+        logger.debug(f"Count query result: {result}")
+        
+        if result is None:
+            logger.warning("Count query returned None")
+            return 0
+            
+        potential_count = result[0] if result else 0
         end_time = time.time()
         logger.info(f"Count check took {end_time - start_time:.2f} seconds, found {potential_count} potential files")
 
@@ -273,58 +290,56 @@ def sync_ocr_progress(cur):
             logger.info("No new files to sync")
             return 0
 
-        # Then, process in batches
-        batch_size = 1000
-        total_inserted = 0
-        
-        while True:
-            start_time = time.time()
+        # Insert all files in one query
+        start_time = time.time()
+        logger.debug("Executing insert query for all files...")
+        try:
             cur.execute("""
-                WITH batch AS (
-                    SELECT 
-                        unit.id as id_unit,
-                        CASE 
-                            WHEN user_info.name NOT LIKE '%/%' 
-                            THEN '/var/services/homes/' || user_info.name || '/Photos/' ||
-                                 CASE 
-                                     WHEN folder.name NOT LIKE '%/' THEN folder.name || '/'
-                                     ELSE folder.name
-                                 END || unit.filename
-                            ELSE user_info.name || '/' || 
-                                 CASE 
-                                     WHEN folder.name NOT LIKE '%/' THEN folder.name || '/'
-                                     ELSE folder.name
-                                 END || unit.filename
-                        END as full_filename
-                    FROM unit 
-                    JOIN folder ON folder.id = unit.id_folder
-                    JOIN user_info ON unit.id_user = user_info.id
-                    LEFT JOIN ocr_progress op ON unit.id = op.id_unit
-                    WHERE unit.type = 0 
-                    AND op.id_unit IS NULL
-                    LIMIT %s
-                )
                 INSERT INTO ocr_progress (id_unit, filename, ocr_processed, ocr_status)
-                SELECT id_unit, full_filename, FALSE, 'pending'
-                FROM batch
+                SELECT 
+                    unit.id as id_unit,
+                    CASE 
+                        WHEN user_info.name NOT LIKE '%/%' 
+                        THEN '/var/services/homes/' || user_info.name || '/Photos/' ||
+                             CASE 
+                                 WHEN folder.name NOT LIKE '%/' THEN folder.name || '/'
+                                 ELSE folder.name
+                             END || unit.filename
+                        ELSE user_info.name || '/' || 
+                             CASE 
+                                 WHEN folder.name NOT LIKE '%/' THEN folder.name || '/'
+                                 ELSE folder.name
+                             END || unit.filename
+                    END as full_filename,
+                    FALSE,
+                    'pending'
+                FROM unit 
+                JOIN folder ON folder.id = unit.id_folder
+                JOIN user_info ON unit.id_user = user_info.id
+                LEFT JOIN ocr_progress op ON unit.id = op.id_unit
+                WHERE unit.type = 0 
+                AND op.id_unit IS NULL
                 ON CONFLICT (id_unit) DO NOTHING
                 RETURNING id_unit
-            """, (batch_size,))
+            """)
             
             inserted_count = cur.rowcount
-            total_inserted += inserted_count
-            end_time = time.time()
+            logger.debug(f"Inserted {inserted_count} files")
             
-            if inserted_count > 0:
-                logger.info(f"Batch sync took {end_time - start_time:.2f} seconds, inserted {inserted_count} rows")
-            
-            if inserted_count < batch_size:
-                break
+        except Exception as e:
+            logger.error(f"Error executing insert query: {str(e)}")
+            raise
         
-        return total_inserted
+        end_time = time.time()
+        logger.info(f"Sync took {end_time - start_time:.2f} seconds, inserted {inserted_count} rows")
+        return inserted_count
 
     except Exception as e:
         logger.error(f"Error in sync_ocr_progress: {str(e)}")
+        logger.error(f"Error type: {type(e)}")
+        logger.error(f"Error details: {str(e.__dict__)}")
+        import traceback
+        logger.error(f"Traceback: {traceback.format_exc()}")
         raise
 
 @log_query_time

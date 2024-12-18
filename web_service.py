@@ -2,6 +2,7 @@ from flask import Flask, render_template, request, flash, session, redirect, url
 import os
 import threading
 from datetime import datetime
+import logging
 from db_operations import (
     get_ocr_stats, get_metadata_with_ocr,
     update_ocr_settings, get_ocr_settings, reset_ocr_progress,
@@ -12,7 +13,17 @@ from db_operations import (
 )
 from scheduler import stop_event, run_scheduler
 from jinja2 import DictLoader
-import logging
+
+# Set up logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.FileHandler('web_service.log'),
+        logging.StreamHandler()
+    ]
+)
+logger = logging.getLogger(__name__)
 
 # Initialize Flask app with template loader
 templates = {
