@@ -3,6 +3,7 @@ from psycopg2.extras import DictCursor
 import logging
 from datetime import datetime
 import time
+import os
 
 # Set up logging
 logging.basicConfig(
@@ -14,6 +15,34 @@ logging.basicConfig(
     ]
 )
 logger = logging.getLogger(__name__)
+
+# Load environment variables from .env file if it exists
+def load_env_file():
+    """Load environment variables from .env file in the current directory or script directory"""
+    env_paths = [
+        os.path.join(os.getcwd(), '.env'),
+        os.path.join(os.path.dirname(__file__), '.env')
+    ]
+    
+    for env_path in env_paths:
+        if os.path.exists(env_path):
+            try:
+                with open(env_path, 'r') as f:
+                    for line in f:
+                        line = line.strip()
+                        if line and not line.startswith('#') and '=' in line:
+                            key, value = line.split('=', 1)
+                            key = key.strip()
+                            value = value.strip().strip('"').strip("'")
+                            if key not in os.environ:
+                                os.environ[key] = value
+                logger.info(f"Loaded environment variables from {env_path}")
+                break
+            except Exception as e:
+                logger.warning(f"Could not load .env file from {env_path}: {e}")
+
+# Load .env file on module import
+load_env_file()
 
 def log_query_time(func):
     """Decorator to log query execution time"""
@@ -34,8 +63,27 @@ def log_query_time(func):
 
 @log_query_time
 def get_postgres_connection():
-    """Connect to PostgreSQL database using Unix socket authentication"""
+    """Connect to PostgreSQL database using environment URL or Unix socket fallback"""
     try:
+        # Check if we're in debug mode
+        debug_mode = os.getenv('DEBUG', '') in ('True', '1', 'yes', 'on')
+        
+        # Choose the appropriate database URL based on debug mode
+        if debug_mode:
+            db_url = os.getenv('POSTGRESQL_URL_DEBUG')
+            if db_url:
+                logger.info("Connecting to PostgreSQL using POSTGRESQL_URL_DEBUG (debug mode)")
+                conn = psycopg2.connect(db_url)
+                return conn
+        else:
+            db_url = os.getenv('POSTGRESQL_URL')
+            if db_url:
+                logger.info("Connecting to PostgreSQL using POSTGRESQL_URL")
+                conn = psycopg2.connect(db_url)
+                return conn
+        
+        # Fallback to Unix socket authentication
+        logger.info("Using Unix socket authentication (no URL configured)")
         conn = psycopg2.connect(
             dbname="synofoto",
             user="postgres",
@@ -92,7 +140,7 @@ def get_metadata_with_ocr(page=1, per_page=50):
             cur.execute("""
                 SELECT 
                     m.*,
-                    op.filename,
+                    COALESCE(u.filename, op.filename) as filename,
                     op.ocr_processed,
                     op.ocr_processed_at,
                     op.ocr_status,
@@ -104,6 +152,7 @@ def get_metadata_with_ocr(page=1, per_page=50):
                     END as ocr_text
                 FROM metadata m
                 LEFT JOIN ocr_progress op ON m.id_unit = op.id_unit
+                LEFT JOIN unit u ON m.id_unit = u.id
                 ORDER BY op.ocr_processed_at DESC NULLS LAST
                 LIMIT %s OFFSET %s
             """, (per_page, offset))
@@ -201,12 +250,9 @@ def ensure_tables_exist():
                 )
             """)
 
-            # Create indexes for better performance
-            cur.execute("""
-                CREATE INDEX IF NOT EXISTS idx_unit_id_folder ON unit(id_folder);
-                CREATE INDEX IF NOT EXISTS idx_unit_id_user ON unit(id_user);
-                CREATE INDEX IF NOT EXISTS idx_unit_type ON unit(type);
-            """)
+            # Note: Skipping index creation on 'unit' table as it's owned by SynologyPhotos
+            # These indexes would improve performance but require table ownership
+            # The unit table belongs to Synology Photos system and we don't have ownership
 
             # Insert default settings if they don't exist
             cur.execute("""

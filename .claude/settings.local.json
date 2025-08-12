@@ -1,0 +1,59 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash /home/dev/aipv2/.claude/hooks/mcp-security-scan.sh"
+          }
+        ]
+      }
+,
+      {
+        "matcher": "mcp__gemini",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash /home/dev/aipv2/.claude/hooks/gemini-context-injector.sh"
+          }
+        ]
+      }
+,
+      {
+        "matcher": "Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash /home/dev/aipv2/.claude/hooks/subagent-context-injector.sh"
+          }
+        ]
+      }
+    ]
+,
+    "Notification": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash /home/dev/aipv2/.claude/hooks/notify.sh input"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash /home/dev/aipv2/.claude/hooks/notify.sh complete"
+          }
+        ]
+      }
+    ]
+
+  }
+}

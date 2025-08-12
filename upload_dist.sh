@@ -7,10 +7,10 @@ rm -rf build dist
 pyinstaller file_monitor.spec
 
 # Default values
-HOST="192.168.3.62"
-USER="testdev"
-PASSWORD="Aa123456"
-PORT=22
+HOST="192.168.3.178"
+USER="abc"
+PASSWORD="Syn123456"
+PORT=11122
 
 echo "Starting upload script..."
 
@@ -66,16 +66,16 @@ echo "File found. Size: $(ls -lh dist/file_monitor | awk '{print $5}')"
 echo "Starting SCP transfer..."
 
 # Execute scp command
-sshpass -p Aa123456 scp -P "$PORT" dist/file_monitor "$USER@$HOST:/home/"
-sshpass -p Syn080322 scp -P 11122 dist/file_monitor muyouming@192.168.3.10:/home/
+sshpass -p Syn123456 scp -P "$PORT" dist/file_monitor "$USER@$HOST:/home/"
+sshpass -p Syn123456 scp -P 11122 dist/file_monitor abc@192.168.3.178:/home/
 
 RESULT=$?
 if [ $RESULT -eq 0 ]; then
     echo "Upload completed successfully"
     echo "Setting executable permissions..."
     # Set executable permissions using ssh
-    sshpass -p Aa123456 ssh -p "$PORT" "$USER@$HOST" "chmod 755 /var/services/homes/$USER/file_monitor"
-    sshpass -p Syn080322 ssh -p 11122 muyouming@192.168.3.10 "chmod 755 /var/services/homes/muyouming/file_monitor"
+    sshpass -p Syn123456 ssh -p "$PORT" "$USER@$HOST" "chmod 755 /var/services/homes/$USER/file_monitor"
+    sshpass -p Syn123456 ssh -p 11122 abc@192.168.3.178 "chmod 755 /var/services/homes/abc/file_monitor"
 
     echo "Exit code: $RESULT"
 else
