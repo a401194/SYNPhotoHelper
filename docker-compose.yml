@@ -1,0 +1,9 @@
+# Synology Container Manager: Project > Create > upload this file, then fill in .env.
+services:
+  synphotohelper:
+    build: .
+    container_name: synphotohelper
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/data
