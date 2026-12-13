@@ -1,148 +1,76 @@
 # SYNPhotoHelper
 
-A high-performance OCR application for Synology Photos, built with Rust for superior memory safety and performance.
+让群晖相册（Synology Photos）可以按照片里的文字搜索。
 
-## Features
+它定时把相册里的新照片过一遍：取每张照片的缩略图，用容器里自带的 OCR 模型读出图中的文字，再把文字追加到这张照片的「描述」里。之后在群晖相册自带的搜索框里输入照片上的字，就能找到这张照片。
 
-- 🔍 **Automatic Text Detection**: Pre-filters images containing text before OCR processing
-- 🌍 **Multi-language Support**: Supports 14 languages including Chinese, Japanese, Korean
-- 🚀 **High Performance**: Built with Rust for optimal performance and memory safety
-- 🎯 **Multiple OCR Services**: Local OCR server or OCR.space cloud service
-- 🖥️ **Web Interface**: Easy configuration and monitoring through web UI
-- 📊 **Database Integration**: Direct integration with Synology Photos PostgreSQL database
-- ⚡ **Background Processing**: Automatic batch processing with configurable workers
+*English: SYNPhotoHelper reads the text in your Synology Photos pictures with an OCR model that runs inside one container, and appends it to each photo's description through the Synology Photos web API, so the built-in search finds photos by the words in them.*
 
-## Quick Start
+## 工作方式
 
-### Prerequisites
-- Synology NAS with Photos package installed
-- PostgreSQL database access
-- Rust toolchain (for building)
+- **一个容器**：一个 Python 文件 `synphotohelper.py`，用 Docker 运行，不需要别的服务。
+- **读照片**：用一个 DSM 账号登录群晖相册的网页接口，下载照片的缩略图（XL 尺寸）。不用挂载照片文件夹，HEIC 等格式也能处理。
+- **识别文字**：内置 [RapidOCR](https://github.com/RapidAI/RapidOCR)（PaddleOCR 模型，ONNX 运行），中文和英文效果好，不需要 API 密钥，照片不会离开你的 NAS。
+- **写回相册**：通过群晖相册的接口把文字写进照片描述，放在 `[OCR] … [/OCR]` 标记之间。你原来写的描述会保留，重复运行不会重复添加。没有文字的照片不会改动。
+- **记住进度**：处理过的照片记在 `./data/state.db`，重启后不会从头再来。
 
-### Installation
+## 部署（群晖 Container Manager）
 
-1. Clone the repository:
+1. 在 DSM 里新建一个用户（例如 `photohelper`），给它 Synology Photos 的使用权限。这个账号不能开两步验证。
+   - 要处理「共享空间」，这个账号需要有共享空间的管理（编辑）权限。
+   - 要处理某个人「个人空间」里的照片，就用那个人的账号。
+2. 把这个仓库的文件放到 NAS 上的一个文件夹，例如 `/volume1/docker/synphotohelper`。
+3. 把 `.env.example` 复制为 `.env`，填好 NAS 地址、账号和密码。
+4. 打开 Container Manager → 项目 → 新增，路径选这个文件夹，使用里面的 `docker-compose.yml`，然后启动。第一次启动需要下载和构建镜像，要等几分钟。
+5. 在容器日志里能看到每次扫描的结果，例如 `Scan finished: 12 new with text, 30 without text …`。
+
+想先看看效果而不改任何照片，可以在 `.env` 里设置 `DRY_RUN=true`，日志里会显示本来要写入的文字。
+
+不用 Container Manager 的话，在这个文件夹里运行：
+
 ```bash
-git clone https://github.com/yourusername/SYNPhotoHelper.git
-cd SYNPhotoHelper
+cp .env.example .env   # 然后编辑 .env
+docker compose up -d --build
+docker compose logs -f
 ```
 
-2. Build the application:
+## 设置（`.env`）
+
+| 名称 | 说明 | 默认 |
+| --- | --- | --- |
+| `SYNO_URL` | NAS 的地址，和浏览器里打开 DSM 的一样，例如 `http://192.168.1.10:5000` | 必填 |
+| `SYNO_USER` / `SYNO_PASSWORD` | 登录群晖相册的 DSM 账号 | 必填 |
+| `SYNO_VERIFY_SSL` | 用 https 且是 NAS 自签名证书时设为 `false` | `true` |
+| `SYNO_SPACES` | `personal`（个人空间）、`shared`（共享空间），或 `personal,shared` | `personal` |
+| `SCAN_INTERVAL_MINUTES` | 多久检查一次新照片 | `60` |
+| `DRY_RUN` | `true` 时只记录日志，不改照片 | `false` |
+| `OCR_MIN_SCORE` | 低于这个可信度的文字行会丢掉（0 到 1） | `0.5` |
+| `OCR_MAX_CHARS` | 每张照片最多写入多少个字 | `2000` |
+| `MAX_RETRIES` | 出错的照片最多重试几次 | `3` |
+| `OCR_REC_MODEL` / `OCR_REC_KEYS` | 换用其他 PaddleOCR 识别模型（ONNX）和字表，例如日文模型，文件放在 `./data` 里，路径写 `/data/…` | 内置中英文模型 |
+
+## 目前的限制
+
+- **日文**：内置模型认汉字，但平假名、片假名识别得不好。可以下载 PaddleOCR 的日文识别模型（ONNX 格式）和字表放进 `./data`，用 `OCR_REC_MODEL` / `OCR_REC_KEYS` 换上；这个替换还没有实际测试过。
+- **英文**：识别结果里单词之间的空格有时会丢（例如 `invideos`），按整个单词搜索可能搜不到。
+- **群晖相册接口不是官方公开文档**：用到的接口参考了其他开源项目（见下），在真实 NAS 上还需要你自己确认一次。
+- 缩略图还没生成好的新照片会先跳过，下次扫描再处理。
+
+## 测试
+
+`tests/` 里有一个模拟的群晖相册接口和几张带文字的示例图片，测试会用真实的 OCR 模型跑完整流程：
+
 ```bash
-cd rust-src
-cargo build --release --target x86_64-unknown-linux-gnu
+docker build -t synphotohelper .
+docker run --rm -v "$PWD:/src" -w /src synphotohelper sh -c "pip install -q pytest && python -m pytest -q tests"
 ```
 
-3. Deploy to Synology NAS:
-```bash
-NAS_PASSWORD='your_password' ./deploy-base64.sh
-```
+也可以单独运行模拟接口，再让容器连上它看效果：`python tests/mock_synology.py --port 5000`，然后访问 `http://localhost:5000/_mock/photos` 查看写入的描述。
 
-4. Access the web interface:
-```
-http://your-nas-ip:55000
-```
+## 参考与授权
 
-## Configuration
+- 群晖相册接口的用法参考了 [synology-photos-ai](https://github.com/superherosteve1/synology-photos-ai)（MIT）和 [SynologyPhotosAPI](https://github.com/zeichensatz/SynologyPhotosAPI) 的非官方文档。
+- `tests/photos/` 里的图片来自 [RapidOCR](https://github.com/RapidAI/RapidOCR) 的测试文件，按 Apache License 2.0 授权，见 `tests/photos/NOTICE`。
+- 旧版的 Rust 和 Python 代码已从当前版本移除，需要时可以在 git 历史里找到。
 
-### Web Interface
-Navigate to `http://your-nas-ip:55000/ocr_settings` to configure:
-- OCR service (Local or OCR.space)
-- Text detection service URL
-- Languages for OCR
-- Processing parameters
-
-### Environment Variables
-Create a `.env` file in the rust-src directory:
-```bash
-DATABASE_URL=postgresql://user:pass@localhost/synphoto
-RUST_LOG=info
-```
-
-## OCR Services
-
-### Local OCR Server
-- Default endpoint: `http://localhost:8000`
-- Supports Tesseract-based OCR
-- See [OCR Service Documentation](docs/OCR_SERVICE_API_DOCUMENTATION.md)
-
-### OCR.space
-- Cloud-based OCR service
-- Requires API key (get from [ocr.space](https://ocr.space))
-- Supports OCR Engine 1 and 2
-
-### Text Detection Service
-- Configurable URL (default: `http://192.168.3.200:8080`)
-- Uses Stroke Width Transform (SWT) for text detection
-- Filters images without text to save OCR processing
-
-## Project Structure
-
-See [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) for detailed project organization.
-
-## Development
-
-### Building
-```bash
-cd rust-src
-cargo build --release --target x86_64-unknown-linux-gnu
-```
-
-### Running with Debug Logging
-```bash
-RUST_LOG=debug ./synphoto_helper
-```
-
-### Deployment Scripts
-- `deploy-base64.sh`: Standard deployment with base64 encoding
-- `deploy-secure.sh`: Secure deployment with environment variables
-- `deploy_and_debug.sh`: Deploy and run with debug logging
-
-## API Endpoints
-
-- `/` - Main dashboard
-- `/ocr_settings` - OCR configuration page
-- `/metadata` - View processed images and OCR results
-- `/api/toggle_scheduler` - Start/stop OCR scheduler
-- `/api/reset_ocr` - Reset OCR processing status
-- `/api/update_settings` - Update OCR settings
-
-## Database Schema
-
-The application automatically manages its database schema:
-- `ocr_progress`: Tracks OCR processing status
-- `ocr_settings`: Stores configuration
-- `metadata`: Synology Photos metadata (OCR text stored here)
-
-## Troubleshooting
-
-### Enable Debug Logging
-```bash
-RUST_LOG=debug ./synphoto_helper
-```
-
-### Check Logs on NAS
-```bash
-ssh user@nas-ip
-tail -f /volume1/photo/synphoto_debug.log
-```
-
-### Reset OCR Processing
-Use the web interface "Reset OCR Progress" button or:
-```bash
-curl -X POST http://nas-ip:55000/api/reset_ocr
-```
-
-## License
-
-MIT License - See LICENSE file for details
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request.
-
-## Documentation
-
-- [Architecture Overview](docs/ARCHITECTURE_REVIEW.md)
-- [OCR Service API](docs/OCR_SERVICE_API_DOCUMENTATION.md)
-- [Rust Migration](docs/RUST_MIGRATION_SUCCESS.md)
+MIT License

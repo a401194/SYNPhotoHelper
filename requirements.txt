@@ -1,0 +1,13 @@
+# The OCR engine is installed without its own dependency list (see Dockerfile), so the
+# headless OpenCV below is used and no desktop graphics libraries are needed.
+rapidocr_onnxruntime==1.4.4
+onnxruntime==1.32.0
+opencv-python-headless==5.1.0.95
+numpy==2.2.6
+pyclipper==1.4.0
+shapely==2.2.0
+PyYAML==6.0.4
+Pillow==13.0.0
+six==1.17.0
+tqdm==4.70.1
+requests==2.34.2
